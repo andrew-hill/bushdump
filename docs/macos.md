@@ -145,6 +145,28 @@ would separate them; that has not been done.
 disconnect and auto-join decision along with the process that asked for it.
 SSIDs in it are redacted; the reasons are not.
 
+## Local Network privacy
+
+- **A connection to a LAN address needs Local Network permission**, held by
+  the terminal app on the CLI's behalf. Refused, `connect()` fails with
+  `EHOSTUNREACH` ("No route to host") at once, with no prompt (27).
+- **Apple's own binaries are exempt.** `curl` and `nc` reach the camera
+  while every Python process is refused, `/usr/bin/python3` included (27).
+  `CameraClient.wait_until_ready` uses this: an `EHOSTUNREACH` that
+  `/usr/bin/nc` gets past is a refusal, not a missing camera. On its own the
+  error proves nothing, since an AP that has just gone away fails the same way.
+- **The refusal can stick inside a long-running tmux server.** Processes under
+  tmux kept being refused after a sync from the same server had worked half
+  an hour earlier, and turning Terminal's Local Network switch off and on did
+  not clear it. A new Terminal window outside tmux was let through at once
+  (27). Back on the home network a while later, the same tmux server reached
+  the LAN again. Whether `tmux kill-server` and a fresh server would clear it
+  on the spot has not been tested.
+
+The log names the app each decision was made for: `log show --last 1m
+--predicate 'subsystem == "com.apple.networkextension"'` shows
+`LocalNetwork: found bundle id com.apple.Terminal` per attempt.
+
 ## Bluetooth
 
 - **A peripheral is identified by a per-host id, not its MAC.** CoreBluetooth

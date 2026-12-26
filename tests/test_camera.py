@@ -1,3 +1,4 @@
+import errno
 from datetime import UTC, datetime, timedelta, timezone
 from unittest.mock import MagicMock, patch
 
@@ -245,3 +246,56 @@ def test_stream_to_tmp_does_not_retry_non_transport_errors(tmp_path):
         with pytest.raises(ValueError):
             client._stream_to_tmp(f, tmp_path / "x.jpg.part")
     assert mock_http.stream.call_count == 1
+
+
+def _wrapped(inner: BaseException) -> httpx.ConnectError:
+    """inner as httpx raises it: OSError → httpcore error → httpx error, by `from`."""
+    try:
+        try:
+            raise inner
+        except OSError as e:
+            raise RuntimeError("httpcore stand-in") from e
+    except RuntimeError as e:
+        try:
+            raise httpx.ConnectError(str(inner)) from e
+        except httpx.ConnectError as outer:
+            return outer
+
+
+def test_host_unreachable_finds_ehostunreach_in_the_chain():
+    assert camera_mod.host_unreachable(_wrapped(OSError(errno.EHOSTUNREACH, "No route to host")))
+
+
+def test_host_unreachable_ignores_other_failures():
+    assert not camera_mod.host_unreachable(_wrapped(OSError(errno.ECONNREFUSED, "refused")))
+    assert not camera_mod.host_unreachable(httpx.ReadTimeout("timed out"))
+    assert not camera_mod.host_unreachable(None)
+
+
+def _unreachable_client() -> CameraClient:
+    client = CameraClient()
+
+    def fail() -> bool:
+        client.last_error = _wrapped(OSError(errno.EHOSTUNREACH, "No route to host"))
+        return False
+
+    client.is_ready = fail  # type: ignore[method-assign]
+    return client
+
+
+def test_wait_until_ready_raises_when_only_a_system_tool_gets_through():
+    with (
+        _unreachable_client() as client,
+        patch.object(camera_mod, "_system_tool_connects", return_value=True),
+        pytest.raises(camera_mod.LocalNetworkBlocked),
+    ):
+        client.wait_until_ready(timeout=5, interval=0)
+
+
+def test_wait_until_ready_times_out_when_nothing_gets_through():
+    with (
+        _unreachable_client() as client,
+        patch.object(camera_mod, "_system_tool_connects", return_value=False) as probe,
+    ):
+        assert client.wait_until_ready(timeout=0.05, interval=0.01) is False
+    probe.assert_called_once()

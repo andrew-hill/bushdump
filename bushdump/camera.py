@@ -7,7 +7,9 @@ HTTP on its own WiFi AP (default 192.168.8.1:8080).
 from __future__ import annotations
 
 import contextlib
+import errno
 import filecmp
+import subprocess
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -26,6 +28,43 @@ DEFAULT_HOST = "192.168.8.1:8080"
 # tries with a readiness wait between them covers a brief AP blip too.
 STREAM_ATTEMPTS = 4
 STREAM_RETRY_READY_TIMEOUT = 20.0
+
+
+class LocalNetworkBlocked(RuntimeError):
+    """macOS refuses this process the local network that a system tool can reach."""
+
+
+def host_unreachable(exc: BaseException | None) -> bool:
+    """Was exc, or anything it was raised from, a connect failing with EHOSTUNREACH?
+
+    That is how macOS's Local Network privacy check refuses a connection. An AP
+    that has just gone away fails the same way, so on its own it proves nothing.
+    """
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, OSError) and exc.errno == errno.EHOSTUNREACH:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
+def _system_tool_connects(host: str) -> bool:
+    """Can /usr/bin/nc open a TCP connection to host ("addr:port")?
+
+    Apple's own binaries are exempt from the Local Network check, so this
+    tells a refusal by macOS apart from a camera that is not there.
+    """
+    addr, _, port = host.rpartition(":")
+    try:
+        result = subprocess.run(
+            ["/usr/bin/nc", "-z", "-G", "2", addr, port or "80"],
+            capture_output=True,
+            timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +265,7 @@ class CameraClient:
         self._timeout = timeout
         self.base_url = f"http://{host}"
         self._client = httpx.Client(base_url=self.base_url, timeout=timeout)
+        self.last_error: Exception | None = None
 
     def __enter__(self) -> CameraClient:
         return self
@@ -243,7 +283,8 @@ class CameraClient:
         try:
             resp = self._client.get("/cmd/standby/reset", timeout=2.0)
             return resp.status_code == 200 and resp.json().get("code") == 0
-        except Exception:
+        except Exception as e:
+            self.last_error = e
             return False
 
     def keep_alive(self) -> bool:
@@ -255,11 +296,25 @@ class CameraClient:
             return False
 
     def wait_until_ready(self, timeout: float = 30.0, interval: float = 1.0) -> bool:
-        """Poll until the camera answers HTTP, or give up after `timeout`s."""
+        """Poll until the camera answers HTTP, or give up after `timeout`s.
+
+        Raises LocalNetworkBlocked as soon as it is clear macOS, not the camera,
+        is refusing the connection — waiting or waking again would not help.
+        """
         deadline = time.monotonic() + timeout
+        checked_block = False
         while time.monotonic() < deadline:
+            self.last_error = None
             if self.is_ready():
                 return True
+            if not checked_block and host_unreachable(self.last_error):
+                checked_block = True
+                if _system_tool_connects(self.host):
+                    raise LocalNetworkBlocked(
+                        f"macOS is blocking bushdump from the local network: the camera at "
+                        f"{self.host} answers /usr/bin/nc but not this process. Run bushdump "
+                        f"from a new Terminal window outside tmux (see docs/macos.md)."
+                    )
             time.sleep(interval)
         return False
 

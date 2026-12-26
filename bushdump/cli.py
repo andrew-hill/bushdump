@@ -916,6 +916,8 @@ def cmd_sync(args: argparse.Namespace) -> int:
     global _log_file, _verbose, _joined_ap
     import httpx
 
+    from bushdump.camera import LocalNetworkBlocked
+
     if args.joined and not args.name:
         _out("--joined needs a camera name: you can only be on one camera's WiFi.", err=True)
         return 1
@@ -968,6 +970,13 @@ def cmd_sync(args: argparse.Namespace) -> int:
                     failed = failed or result.stopped_early
                 except KeyboardInterrupt:
                     _out("\nInterrupted — progress saved up to last completed file.", err=True)
+                    if all_conflicts:
+                        _out_conflicts(all_conflicts)
+                    return 1
+                except LocalNetworkBlocked as e:
+                    # Every camera would fail the same way, and each wake costs
+                    # it timelapse frames, so stop rather than wake the next.
+                    _out(f"  {e}", err=True)
                     if all_conflicts:
                         _out_conflicts(all_conflicts)
                     return 1
