@@ -176,6 +176,11 @@ Pagination: `/list/detail/forward/<from_id>/<page_size>` returns files with
 Keep-alive: hit `/cmd/standby/reset` every ~20s during a sync, otherwise the
 camera will idle out and drop the AP mid-download.
 
+Captures pause while the WiFi is up: a timelapse shot that falls due while
+the AP is awake is skipped, not deferred (seen on both E6PMB and E8 2.0 Pro,
+2026-10-24 — the 10-minute slot during each sync is missing). Every wake
+costs frames for as long as the AP stays up, so a failed wake is not free.
+
 ### Additional JPEG metadata (proprietary)
 
 In JPG files from available GardePro cameras, the EXIF/MakerNote payload
