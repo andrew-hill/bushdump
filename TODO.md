@@ -3,6 +3,11 @@
 - [ ] Add more graceful error handling to avoid large trace outputs from reasonably
       expected issues.
 - [ ] Bring MP4 validation in line with JPEG validation.
+- [ ] Base the download's average speed and ETA on roughly the last two minutes of
+      transfers (or a similarly adaptive measure, e.g. an exponential moving
+      average), not the whole run. A slow start drags the cumulative figure
+      down for the rest of a long sync (east, 2026-10-24: 1.4 MB/s "avg" while
+      running at 1.8), so the ETA overstates the time left.
 - [ ] Sync and prune in one run. A plain `bd sync` over two cameras leaves the
       first one idle long enough to drop its WiFi before the second finishes,
       so pruning it afterwards costs another wake. Pruning each camera while
@@ -31,13 +36,6 @@ mean "already awake" — is refuted, and the `_wake_join` early bail is unblocke
       still shows its AP. Worth measuring if the bail ever misbehaves on site.
 
 ### `bd backup` / `bd prune`
-
-**Backup happy path**
-- [ ] Delete the stale `.DS_Store` left in one camera's folder on the NAS. It
-      is what the "non-media file on server" warning was reporting (identified
-      2026-08-24). New ones no longer propagate, but an rsync `--exclude`
-      protects the existing copy from `--delete` rather than removing it, so
-      the warning repeats until it is deleted by hand.
 
 **Backup flags**
 - [ ] Failed transfer (kill rsync mid-flight): watermark does NOT advance.  *(needs large transfer in flight to test)*
@@ -162,6 +160,11 @@ Background for these is in `docs/macos.md`.
       us poll wake state without any WiFi scan. **Writes to the camera**: query
       forms only, never the `=` setter, deny-list RST/RESTORE/RESET/DEFAULT/
       ERASE/FORMAT. See `docs/camera-api.md` "The wake is an AT command set".
+- [ ] The phone app shows a camera's status over BLE alone, with its WiFi off
+      (seen 2026-10-24): external power, battery %, SD used/free/size,
+      temperature, photo and video counts, model, firmware version and camera
+      clock. Find the BLE query behind it — `stats` and the clock check could
+      then skip the wake+join entirely. Same write-safety rules as the AT spike.
 
 ## iOS app (future project, own spec)
 
